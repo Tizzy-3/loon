@@ -35,9 +35,12 @@ function capture() {
     const authorization = reqHeaders.authorization || reqHeaders.token || reqHeaders["x-token"] || reqHeaders["x-access-token"] || "";
 
     const saved = [];
-    if (host === "www.haxiaohaios2.com" && mergedCookie) {
-      save("HASHIQI_COOKIE", mergedCookie, saved);
-      notifyIfSaved(saved, "哈士奇", "获取cookies成功", "HASHIQI_COOKIE");
+    // Only save the session from the sign-in page, never from login or its redirect.
+    if (/^https:\/\/www\.xiaohaios\.com\/aspx3\/mobile\/qiandao\.aspx(?:\?|$)/i.test(req.url) &&
+        res && /^(?:HTTP\/[\d.]+\s+)?200(?:\s|$)/i.test(String(res.statusCode || res.status)) && mergedCookie) {
+      const key = "HASHIQI_XIAOHAIOS_COOKIE";
+      save(key, mergedCookie, saved);
+      notifyIfSaved(saved, "哈士奇", "已获取签到页 Cookie，请关闭获取开关", key);
     }
 
     if (/(^|\.)(daka\.today|imyaigc\.com)$/i.test(host)) {

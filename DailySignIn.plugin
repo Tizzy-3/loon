@@ -3,11 +3,11 @@
 #!author = Tizzy-3
 #!homepage = https://github.com/Tizzy-3/loon
 #!icon = https://raw.githubusercontent.com/Tizzy-3/Surge/main/daily-signin/patrick.png
-#!date = 2026-11-27
+#!date = 2026-12-28
 
 [Argument]
 sign_enable = switch, true, tag = 定时签到开关, desc = 开启后每天 07:00 自动执行每日签到
-capture_enable = switch, false, tag = 获取 Cookie/Token, desc = 默认关闭。打开后在浏览器登录对应网站捕获凭证，获取成功后请关闭此开关
+capture_enable = switch, false, tag = 获取 Cookie/Token, desc = 默认关闭。打开后登录对应网站。哈士奇请在 www.xiaohaios.com 登录后进入签到页，获取成功后请关闭此开关
 
 [Rule]
 # 阻止 IMYAI (Tencent EdgeOne) 走 HTTP/3 (QUIC)，确保 Loon MITM 能正常解密捕获 Token
@@ -15,12 +15,12 @@ AND, ((DOMAIN-SUFFIX, imyaigc.com), (PROTOCOL, QUIC)), REJECT-DROP
 AND, ((DOMAIN-SUFFIX, daka.today), (PROTOCOL, QUIC)), REJECT-DROP
 
 [Script]
-cron "0 7 * * *" script-path=https://raw.githubusercontent.com/Tizzy-3/loon/main/loon_signin.js, timeout=300, tag=Tizzy3 每日签到, enable={sign_enable}
+cron "0 7 * * *" script-path=https://raw.githubusercontent.com/Tizzy-3/loon/main/loon_signin.js?v=20261228, timeout=300, tag=Tizzy3 每日签到, enable={sign_enable}
 
-http-response ^https:\/\/www\.haxiaohaios2\.com\/ script-path=https://raw.githubusercontent.com/Tizzy-3/loon/main/loon_cookie_capture.js?v=2, requires-body=false, timeout=10, tag=哈士奇 Cookie 捕获, enable={capture_enable}
+http-response ^https:\/\/www\.xiaohaios\.com\/aspx3\/mobile\/qiandao\.aspx(?:\?|$) script-path=https://raw.githubusercontent.com/Tizzy-3/loon/main/loon_cookie_capture.js?v=3, requires-body=false, timeout=10, tag=哈士奇 Cookie 捕获, enable={capture_enable}
 http-request ^https:\/\/[^\/]+\.(imyaigc\.com|daka\.today)\/ script-path=https://raw.githubusercontent.com/Tizzy-3/loon/main/loon_cookie_capture.js?v=2, requires-body=false, timeout=10, tag=IMYAI Request 捕获, enable={capture_enable}
 http-response ^https:\/\/api\.(daka\.today|imyaigc\.com)\/api\/ script-path=https://raw.githubusercontent.com/Tizzy-3/loon/main/loon_cookie_capture.js?v=2, requires-body=true, max-size=-1, timeout=10, tag=IMYAI Response 捕获, enable={capture_enable}
 http-response ^https:\/\/vip\.kingdee\.com\/ script-path=https://raw.githubusercontent.com/Tizzy-3/loon/main/loon_cookie_capture.js?v=2, requires-body=false, timeout=10, tag=金蝶云社区 Cookie 捕获, enable={capture_enable}
 
 [MITM]
-hostname = www.haxiaohaios2.com, *.imyaigc.com, *.daka.today, vip.kingdee.com
+hostname = www.xiaohaios.com, *.imyaigc.com, *.daka.today, vip.kingdee.com
