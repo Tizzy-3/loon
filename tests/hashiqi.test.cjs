@@ -146,3 +146,92 @@ test("a failed balance lookup cannot undo a confirmed sign-in", async () => {
   });
   assert.match(report, /状态：成功\n获得狗粮：\+20\n狗粮总数：未知/);
 });
+
+const centerUrl = site + "/aspx3/mobile/usercenter.aspx?action=index";
+const center = '<title>会员中心</title><a href="qiandao.aspx">签到</a><span class="balance-amount">240狗粮</span>';
+const login = '<form id="loginForm"><input name="txtUser_sign_in">登录</form>';
+
+test("empty page recovers through member center, refreshes session and submits only once", async () => {
+  let gets = 0, posts = 0;
+  const { calls, report } = await run(capture(), (o, method) => {
+    if (o.url === centerUrl) return { body: center, headers: { "Set-Cookie": "session=renewed; Path=/" } };
+    if (o.url.endsWith("/Honor.ashx")) return { body: JSON.stringify({ signedToday: !!posts, addjifen: 10 }) };
+    if (method === "POST") { posts++; return { body: "OK" }; }
+    return { body: ++gets === 1 ? "" : form };
+  });
+  assert.equal(gets, 2);
+  assert.equal(posts, 1);
+  assert.equal(calls[1].url, centerUrl);
+  assert.equal(calls[2].headers.Cookie, "session=renewed");
+  assert.equal(calls[2].headers.Referer, centerUrl);
+  assert.match(calls[2].headers["Cache-Control"], /no-cache/);
+  assert.match(report, /状态：成功/);
+});
+
+test("a script jump to the home login entry can restore a remembered session", async () => {
+  let gets = 0;
+  const { calls, report } = await run(capture(), o => {
+    if (o.url === page) return { body: ++gets === 1 ? '<script>location.href="/aspx3/mobile/login.aspx?action=index"</script>' : form };
+    if (o.url.endsWith("/Honor.ashx")) return { body: '{"signedToday":"True","addjifen":25}' };
+    return { body: center };
+  });
+  assert.equal(gets, 2);
+  assert.ok(calls.every(c => c.url.startsWith(site + "/")));
+  assert.equal(calls.filter(c => c.url === page && c.method === "POST").length, 0);
+  assert.match(report, /状态：成功\n获得狗粮：\+25/);
+});
+
+test("unrecognized page followed by a login form asks for a new session", async () => {
+  const { calls, report } = await run(capture(), o => ({ body: o.url === page ? "<script>location.replace('login.aspx')</script>" : login }));
+  assert.match(report, /重新登录/);
+  assert.ok(calls.every(c => c.method === "GET"));
+  assert.doesNotMatch(report, /检查网站域名|请更新每日签到插件/);
+});
+
+test("a persistent unknown response is diagnosed without leaking page contents", async () => {
+  const { calls, report } = await run(capture(), () => ({ body: "<title>secret=private</title>unknown" }));
+  assert.match(report, /HTTP 200/);
+  assert.doesNotMatch(report, /secret|private|检查网站域名/);
+  assert.ok(calls.length <= 3 && calls.every(c => c.method === "GET"));
+});
+
+test("a verification screen requires manual intervention", async () => {
+  const { calls, report } = await run(capture(), () => ({ body: "<title>安全验证</title>请完成人机验证" }));
+  assert.equal(calls.length, 1);
+  assert.match(report, /Safari.*验证/);
+});
+
+test("a 302 HTTP status line with an empty body is followed as a redirect", async () => {
+  const { calls, report } = await run(capture(), o => o.url === page
+    ? { status: "HTTP/1.1 302 Found", headers: { location: "/aspx3/mobile/login.aspx" } }
+    : { body: login });
+  assert.equal(calls[1]?.url, site + "/aspx3/mobile/login.aspx");
+  assert.match(report, /重新登录/);
+});
+
+test("a server-renewed session survives the next run only after a confirmed sign-in", async () => {
+  const store = capture();
+  const key = "QX_SIGNIN_HASHIQI_XIAOHAIOS_COOKIE";
+  const runOnce = signed => run(store, o => {
+    if (o.url === page) return { body: form, headers: { "Set-Cookie": "session=renewed; Path=/" } };
+    if (o.url.endsWith("Honor.ashx")) return { body: JSON.stringify({ signedToday: signed }) };
+    return { body: center };
+  });
+  await runOnce(false);
+  assert.equal(store[key], "session=fake");
+  await runOnce(true);
+  assert.equal(store[key], "session=renewed");
+  const { calls } = await runOnce(true);
+  assert.equal(calls[0].headers.Cookie, "session=renewed");
+});
+
+test("a fresh manual login takes precedence over an older scheduled run", async () => {
+  const store = capture();
+  const key = "QX_SIGNIN_HASHIQI_XIAOHAIOS_COOKIE";
+  await run(store, o => {
+    if (o.url === page) return { body: form, headers: { "Set-Cookie": "session=renewed; Path=/" } };
+    store[key] = "session=manual";
+    return { body: o.url.endsWith("Honor.ashx") ? '{"signedToday":true}' : center };
+  });
+  assert.equal(store[key], "session=manual");
+});

@@ -3,7 +3,7 @@
 #!author = Tizzy-3
 #!homepage = https://github.com/Tizzy-3/loon
 #!icon = https://raw.githubusercontent.com/Tizzy-3/Surge/main/daily-signin/patrick.png
-#!date = 2026-12-28
+#!date = 2026-12-29
 
 [Argument]
 sign_enable = switch, true, tag = 定时签到开关, desc = 开启后每天 07:00 自动执行每日签到
@@ -15,7 +15,7 @@ AND, ((DOMAIN-SUFFIX, imyaigc.com), (PROTOCOL, QUIC)), REJECT-DROP
 AND, ((DOMAIN-SUFFIX, daka.today), (PROTOCOL, QUIC)), REJECT-DROP
 
 [Script]
-cron "0 7 * * *" script-path=https://raw.githubusercontent.com/Tizzy-3/loon/main/loon_signin.js?v=20261228, timeout=300, tag=Tizzy3 每日签到, enable={sign_enable}
+cron "0 7 * * *" script-path=https://raw.githubusercontent.com/Tizzy-3/loon/main/loon_signin.js?v=20261229, timeout=300, tag=Tizzy3 每日签到, enable={sign_enable}
 
 http-response ^https:\/\/www\.xiaohaios\.com\/aspx3\/mobile\/qiandao\.aspx(?:\?|$) script-path=https://raw.githubusercontent.com/Tizzy-3/loon/main/loon_cookie_capture.js?v=3, requires-body=false, timeout=10, tag=哈士奇 Cookie 捕获, enable={capture_enable}
 http-request ^https:\/\/[^\/]+\.(imyaigc\.com|daka\.today)\/ script-path=https://raw.githubusercontent.com/Tizzy-3/loon/main/loon_cookie_capture.js?v=2, requires-body=false, timeout=10, tag=IMYAI Request 捕获, enable={capture_enable}

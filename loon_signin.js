@@ -38,7 +38,8 @@ const USER_CONFIG = {
 
 const HASHIQI_SITE = "https://www.xiaohaios.com";
 const HASHIQI_BASE = `${HASHIQI_SITE}/aspx3/mobile`;
-const HASHIQI_REFRESH = "请更新每日签到插件，开启获取开关，在 www.xiaohaios.com 重新登录并进入签到页，成功后关闭开关";
+const HASHIQI_CENTER = `${HASHIQI_BASE}/usercenter.aspx?action=index`;
+const HASHIQI_REFRESH = "请开启获取开关，在 www.xiaohaios.com 重新登录并进入签到页，成功后关闭开关";
 const IMYAI_API_BASE = "https://api.daka.today/api";
 const KINGDEE_VIP_BASE = "https://vip.kingdee.com";
 const IMYAI_DEFAULT_REWARD = "基础+100 / 高级+5 / 绘画+5 / 智能体+10";
@@ -119,16 +120,10 @@ async function signHashiqi() {
 
   const qiandaoUrl = `${HASHIQI_BASE}/qiandao.aspx`;
 
-  const getPage = () => request({
-    url: qiandaoUrl,
-    method: "GET",
-    jar: state.cookieJars.hashiqi,
-    headers: { Referer: loginUrl },
-  });
   // A stale session can lead to a 200 login form after a same-site redirect.
   let qiandao;
   try {
-    qiandao = await getPage();
+    qiandao = await loadHashiqiPage(qiandaoUrl, loginUrl);
   } catch (error) {
     if (!isRedirectLoopError(error)) throw error;
   }
@@ -138,22 +133,13 @@ async function signHashiqi() {
     }
     state.cookieJars.hashiqi = {};
     await loginHashiqi(loginUrl, username, password);
-    qiandao = await getPage();
+    qiandao = await loadHashiqiPage(qiandaoUrl, loginUrl);
     if (isHashiqiLoginPage(qiandao.body)) {
       throw new Error(`哈士奇自动登录未成功，${HASHIQI_REFRESH}`);
     }
   }
-  if (/GenericErrorPage\.htm|Server Error|应用程序中的服务器错误/i.test(qiandao.body)) {
-    throw new Error("哈士奇签到页返回服务器错误，请稍后再试");
-  }
-  if (/维护|升级中|预计恢复时间|weihu|zz-main/i.test(qiandao.body)) {
-    throw new Error("哈士奇签到页提示网站维护升级中，请稍后再试");
-  }
   const qdViewstate = extractHiddenField(qiandao.body, "__VIEWSTATE");
   const qdGenerator = extractHiddenField(qiandao.body, "__VIEWSTATEGENERATOR");
-  if (!qdViewstate && !/_lbtqd|Honor\.ashx|today-reward/i.test(qiandao.body)) {
-    throw new Error("未进入哈士奇签到页，请检查网站域名并更新每日签到插件");
-  }
 
   // Verify the status before submitting. A failed lookup does not mean "unsigned".
   const honor = await requestHashiqiHonor(qiandaoUrl);
@@ -190,9 +176,17 @@ async function signHashiqi() {
     reward = extractHashiqiHonorReward(afterHonor) || extractHashiqiReward(signResult.body);
   }
 
+  // Keep session renewals for the next scheduled run only after confirmation.
+  // Do not overwrite a newer login saved while this run was in progress.
+  const cookieKey = "QX_SIGNIN_HASHIQI_XIAOHAIOS_COOKIE";
+  const renewed = cookieHeader(state.cookieJars.hashiqi);
+  if (savedCookie && renewed && renewed !== savedCookie && pref(cookieKey) === savedCookie) {
+    setPref(cookieKey, renewed);
+  }
+
   // Balance is optional once the site has confirmed today's sign-in.
   const userCenter = await request({
-    url: `${HASHIQI_BASE}/usercenter.aspx?action=index`,
+    url: HASHIQI_CENTER,
     method: "GET",
     jar: state.cookieJars.hashiqi,
     headers: { Referer: qiandaoUrl },
@@ -1078,7 +1072,8 @@ function requestOnce(fetchOptions, jar, shouldStoreCookies, redirectCount = 0) {
       if (jar && shouldStoreCookies) {
         storeCookies(jar, headers);
       }
-      const status = Number(response && (response.status || response.statusCode) || 0);
+      const rawStatus = response && (response.statusCode || response.status);
+      const status = Number(match(rawStatus, /^(?:HTTP\/[\d.]+\s+)?(\d{3})(?:\s|$)/i) || 0);
       const body = data == null ? "" : String(data);
       const location = headerValue(headers, "location");
       if ([301, 302, 303, 307, 308].includes(status) && location) {
@@ -1260,6 +1255,55 @@ function assertHashiqiLoginSuccess(response) {
   if (/txtUser_sign_in|txtPwd_sign_in|btnLogin/i.test(body) && !/登录成功|success/i.test(body)) {
     throw new Error("哈士奇登录失败：响应仍是登录表单");
   }
+}
+
+function checkHashiqiPage(body) {
+  if (/GenericErrorPage\.htm|Server Error|应用程序中的服务器错误/i.test(body)) {
+    throw new Error("哈士奇签到页返回服务器错误，请稍后再试");
+  }
+  if (/维护|升级中|预计恢复时间|weihu|zz-main/i.test(body) && !isHashiqiLoginPage(body)) {
+    throw new Error("哈士奇签到页提示网站维护升级中，请稍后再试");
+  }
+  if (/<title[^>]*>\s*(?:安全验证|访问验证|人机验证|Just a moment)|请完成(?:人机|安全)验证|challenge-platform/i.test(body)) {
+    throw new Error("请用 Safari 打开哈士奇签到页完成验证，再手动运行签到");
+  }
+  if (/\bTARGET_URL\s*=|location\.replace\(urlWithRandom2\)/i.test(body)) {
+    throw new Error("哈士奇返回网站中转页，请在 Safari 核实签到页地址");
+  }
+}
+
+async function loadHashiqiPage(url, loginUrl) {
+  const readPage = async (target, referer) => {
+    const response = await request({
+      url: target,
+      method: "GET",
+      jar: state.cookieJars.hashiqi,
+      headers: {
+        Referer: referer,
+        "Cache-Control": "no-cache",
+        Pragma: "no-cache",
+        Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
+      },
+    });
+    checkHashiqiPage(response.body);
+    return response;
+  };
+  const recognized = body => isHashiqiLoginPage(body) || /_lbtqd|Honor\.ashx|today-reward/i.test(body);
+  const first = await readPage(url, loginUrl);
+  if (recognized(first.body)) return first;
+
+  // Reload through a known same-origin route. Never execute or follow scripts in the response.
+  const center = await readPage(HASHIQI_CENTER, url);
+  if (isHashiqiLoginPage(center.body)) return center;
+  const retry = await readPage(url, HASHIQI_CENTER);
+  if (recognized(retry.body)) return retry;
+
+  const detail = `HTTP ${retry.status || "未知"}，${retry.body.length} 字符`;
+  if (/login\.aspx|请先登录|登录已过期/i.test(retry.body)) {
+    throw new Error(`哈士奇签到页仍要求登录（${detail}），${HASHIQI_REFRESH}`);
+  }
+  const kind = !retry.body.trim() ? "空响应" : (/<script\b/i.test(retry.body) ? "脚本页面" : "未知页面");
+  throw new Error(`哈士奇签到页重试后仍为${kind}（${detail}），请用 Safari 查看签到页`);
 }
 
 function isHashiqiLoginPage(body) {
